@@ -99,6 +99,7 @@ function runGame() {
       accumulator = 0;
       input.read(STEP);
       game.time += 0.016;
+      if (game.run.mode === MODE_TITLE) game.orbit(game.time);
       game.buildGlows();
     }
     ui.update(game);

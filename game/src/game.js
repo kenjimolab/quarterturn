@@ -439,6 +439,24 @@ export function createGame(seed) {
     game.run.mode = MODE_PLAY;
   };
 
+  /** The title screen's slow orbit around the cube, so the front page is the world itself. */
+  game.orbit = (time) => {
+    const angle = time * 0.05 + 0.8;
+    const from = { x: Math.cos(angle) * 44, y: 20 + Math.sin(time * 0.09) * 3, z: Math.sin(angle) * 44 };
+    const at = { x: 0, y: 3, z: 0 };
+    const dx = at.x - from.x;
+    const dy = at.y - from.y;
+    const dz = at.z - from.z;
+    const length = Math.hypot(dx, dy, dz);
+    game.view.x = from.x;
+    game.view.y = from.y;
+    game.view.z = from.z;
+    game.view.yaw = Math.atan2(-dx / length, -dz / length);
+    game.view.pitch = Math.asin(dy / length);
+    game.view.fov = 64;
+    game.freeCam = true;
+  };
+
   game.pause = () => {
     if (game.run.mode === MODE_PLAY) game.run.mode = MODE_PAUSED;
   };
