@@ -1,8 +1,8 @@
 # QUARTERTURN
 
 [![make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/c/make-minecraft-01)
-[![rank](https://make.fun/badge/make-minecraft-01/razifijazi/quarterturn/rank.svg)](https://make.fun/c/make-minecraft-01)
-[![reward](https://make.fun/badge/make-minecraft-01/razifijazi/quarterturn/reward.svg)](https://make.fun/c/make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/kenjimolab/quarterturn/rank.svg)](https://make.fun/c/make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/kenjimolab/quarterturn/reward.svg)](https://make.fun/c/make-minecraft-01)
 
 An entry for **make.fun · make-minecraft-01**: a voxel sandbox where the ground itself turns.
 
@@ -17,12 +17,15 @@ Six **Facets** are buried, one in each face of the cube. Recover all six and set
 
 ## Play it
 
-No build step, no dependencies, no network: `game/index.html` is the game, opened straight from disk
-in a desktop browser, or served locally:
+No build step, no dependencies, no network: `game/index.html` is the game. It loads its code as ES
+modules, which browsers refuse to run from a `file://` page, so serve it locally and play it in a
+desktop browser:
 
 ```sh
 node serve.ts        # then open http://localhost:8080
 ```
+
+Any static file server pointed at `game/` works the same way.
 
 Node 22.18+ is only needed for `serve.ts` and for the hand-in program `main.ts`.
 
