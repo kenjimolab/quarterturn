@@ -1,19 +1,17 @@
-// A working make-minecraft-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Pocket Quarry, a
-// plain 2D canvas block sandbox: dig down through the ground, place blocks and bring up six gems, with
-// one plain twist (sand falls when nothing holds it up), a title screen, a gem count and a clock, lava
-// to lose in and a restart, flat colours and no sound. Build your own voxel sandbox with a twist (2D or
-// 3D, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// QUARTERTURN, an entry for make-minecraft-01 (Node 22, standard library only). The game is this
+// directory's game/: plain static files a desktop browser loads offline, one WebGL canvas, no library
+// and no network request. This program hands it in: it copies game/ and screenshots/ from beside this
+// file to /output and writes /output/dossier.json, the summary the judge reads, with the vendored
+// make.fun library. There is no build step and nothing to install; what is committed is what plays.
+//
+// Pass --clean to empty the output directory first, so a screenshot left over from an earlier run can
+// never ride along with this one.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,11 +20,39 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const clean = process.argv.includes('--clean');
 
+/** Every file and byte under `dir`, walked as the dossier walks game/: links are not counted. */
+function treeBytes(dir: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const inner = treeBytes(path);
+      files += inner.files;
+      bytes += inner.bytes;
+    } else if (entry.isFile()) {
+      files += 1;
+      bytes += statSync(path).size;
+    }
+  }
+  return { files, bytes };
+}
+
+if (clean && existsSync(out)) rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// A pre-flight line per part of the hand-in, printed before the dossier is built: when a run refuses
+// the entry, the first thing to read is what actually went in.
+const packedGame = treeBytes(join(out, 'game'));
+const packedShots = existsSync(join(out, 'screenshots')) ? treeBytes(join(out, 'screenshots')) : { files: 0, bytes: 0 };
+console.log(`QUARTERTURN → ${out}${clean ? ' (cleaned first)' : ''}`);
+console.log(`  game/        ${packedGame.files} files, ${packedGame.bytes.toLocaleString('en-US')} bytes (caps: 993 files, 48 MiB)`);
+console.log(`  screenshots  ${packedShots.files} images, ${packedShots.bytes.toLocaleString('en-US')} bytes (caps: 4 images, 256 KiB each)`);
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
@@ -50,6 +76,9 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+if (existsSync(join(out, 'dossier.json'))) {
+  console.log(`  dossier.json ${statSync(join(out, 'dossier.json')).size.toLocaleString('en-US')} bytes, text budget ${caps.text_max_bytes.toLocaleString('en-US')}`);
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----

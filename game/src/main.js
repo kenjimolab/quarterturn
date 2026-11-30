@@ -1,90 +1,112 @@
-// Boot and the one loop: input is read every frame, the game advances in fixed 1/60 s steps and the
-// renderer paints what is there. Title, play, paused, won and lost screens.
-//
-// ?seed=N fixes the world. ?shot=start|play|end (with &seed=N) stages that scene instead of running
-// the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, STEP, VIEW } from './config.js';
-import { createRandom } from './random.js';
+// Boot and the one loop. ?seed=N fixes the cube; ?shot=title|twist|facet|crown stages one picture;
+// nothing else is needed to play: this folder opens straight from disk.
+import { STEP } from './config.js';
 import { createGame, MODE_LOST, MODE_PAUSED, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+import { createInput } from './input.js';
 import { createRenderer } from './render.js';
 import { stageShot } from './shots.js';
+import { createUi } from './ui.js';
+import { wakeAudio } from './audio.js';
 
-const MAX_FRAME = 0.25;
+const MAX_FRAME = 0.2;
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const seed = Number.isInteger(seedParam) ? seedParam : 7;
 
 const canvas = document.getElementById('game');
-const game = createGame(createRandom(seed));
 const renderer = createRenderer(canvas);
+const game = createGame(seed);
+const ui = createUi();
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
+game.onMesh = (si, vertices) => renderer.setSlab(si, vertices);
+game.onCrown = (vertices) => renderer.setCrown(vertices);
 
-function runShot(name) {
-  const best = stageShot(name, game);
-  const mouse = { x: VIEW.width / 2 + 40, y: VIEW.height / 2 + 30 };
+function frameShot() {
+  stageShot(shot, game);
+  ui.update(game);
   let painted = 0;
-  function paint() {
-    renderer.draw(game, mouse, best);
+  const paint = () => {
+    renderer.draw(game, 0);
     painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
+    if (painted < 3) requestAnimationFrame(paint);
     else window.__shotReady = true;
-  }
+  };
   requestAnimationFrame(paint);
 }
 
 function runGame() {
-  const input = createInput(canvas, VIEW);
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
+  game.reset(seed);
+  game.run.mode = MODE_TITLE;
+  const input = createInput(canvas);
+  const playButton = document.getElementById('play');
+  const againButton = document.getElementById('again');
+  const newButton = document.getElementById('newCube');
 
-  function finish() {
-    if (game.run.mode === MODE_WON && (best === 0 || game.run.time < best)) {
-      best = Math.floor(game.run.time);
-      try {
-        window.localStorage.setItem(BEST_KEY, String(best));
-      } catch {
-        // Storage can be off: the best time then lasts this visit only.
-      }
+  const enter = () => {
+    wakeAudio();
+    if (game.run.mode === MODE_TITLE) game.start();
+    else game.resume();
+    input.lock();
+  };
+  playButton.addEventListener('click', enter);
+  document.getElementById('title').addEventListener('click', enter);
+  againButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    game.reset(game.seed);
+    input.lock();
+  });
+  newButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    game.newCube();
+    input.lock();
+  });
+  document.getElementById('end').addEventListener('click', () => {
+    if (game.run.mode === MODE_PAUSED) {
+      game.resume();
+      input.lock();
     }
-  }
+  });
 
+  input.onLock((locked) => {
+    if (locked) {
+      if (game.run.mode === MODE_PAUSED || game.run.mode === MODE_TITLE) game.resume();
+      if (game.run.mode === MODE_TITLE) game.start();
+    } else if (game.run.mode === MODE_PLAY) {
+      game.pause();
+    }
+  });
+  input.onEscape(() => {
+    if (game.run.mode === MODE_PLAY) game.pause();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) game.pause();
+  });
+
+  let last = performance.now();
+  let accumulator = 0;
   function frame(now) {
     requestAnimationFrame(frame);
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
-    const actions = input.takeActions();
-    const { run } = game;
-    if (actions & ACTION_CONFIRM && (run.mode === MODE_TITLE || run.mode === MODE_WON || run.mode === MODE_LOST)) {
-      game.reset();
-      run.mode = MODE_PLAY;
-      input.takeClicks();
-    } else if (actions & ACTION_PAUSE && run.mode === MODE_PLAY) run.mode = MODE_PAUSED;
-    else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && run.mode === MODE_PAUSED) run.mode = MODE_PLAY;
-    while (accumulator >= STEP) {
-      const clicks = input.takeClicks();
-      const before = run.mode;
-      game.step(STEP, { move: input.move(), jump: input.jump(), slot: input.takeSlot(), dig: clicks.dig, place: clicks.place, mouse: input.mouse });
-      if (before === MODE_PLAY && run.mode !== MODE_PLAY && run.mode !== MODE_PAUSED) finish();
-      accumulator -= STEP;
+    const running = game.run.mode === MODE_PLAY || game.turn.active;
+    if (running) {
+      while (accumulator >= STEP) {
+        game.step(STEP, input.read(STEP));
+        accumulator -= STEP;
+      }
+    } else {
+      accumulator = 0;
+      input.read(STEP);
+      game.time += 0.016;
+      game.buildGlows();
     }
-    renderer.draw(game, input.mouse, best);
+    ui.update(game);
+    renderer.draw(game, game.time);
+    canvas.dataset.mode = game.run.mode === MODE_WON || game.run.mode === MODE_LOST ? 'over' : game.run.mode;
   }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && game.run.mode === MODE_PLAY) game.run.mode = MODE_PAUSED;
-  });
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
+if (shot) frameShot();
 else runGame();

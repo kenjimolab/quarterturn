@@ -3,14 +3,183 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Quarry</title>
+<title>QUARTERTURN — a cube you can turn</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
+  :root {
+    --ink: #0d0b1c;
+    --paper: #f6f2e8;
+    --gold: #f2c46a;
+    --violet: #9a7bf5;
+    --mint: #7fe0c0;
+    --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0b1c; font-family: var(--font); }
+  #game {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    object-fit: contain; touch-action: none; cursor: crosshair;
+  }
+  .hidden { display: none !important; }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; color: var(--paper); user-select: none; }
+  .top {
+    position: absolute; top: 18px; left: 0; right: 0;
+    display: flex; align-items: flex-start; justify-content: space-between; padding: 0 22px;
+  }
+  .turns, .clock {
+    display: grid; grid-template-rows: auto auto; place-items: center; gap: 0;
+    background: rgba(13, 11, 28, 0.42); border: 1px solid rgba(246, 242, 232, 0.16);
+    border-radius: 14px; padding: 8px 14px 6px; backdrop-filter: blur(6px);
+  }
+  .turns { position: relative; width: 96px; height: 96px; padding: 0; background: none; border: none; display: block; }
+  .turns svg { position: absolute; inset: 0; width: 96px; height: 96px; transform: rotate(-90deg); }
+  .turns circle { fill: rgba(13, 11, 28, 0.45); stroke-width: 5; }
+  .turns .track { stroke: rgba(246, 242, 232, 0.2); }
+  .turns .ring { stroke: var(--gold); stroke-linecap: round; transition: stroke-dashoffset 0.35s ease, stroke 0.3s; }
+  .turns .ring.low { stroke: #ff7a6b; }
+  .turns b { position: absolute; left: 0; right: 0; top: 28px; text-align: center; font-size: 30px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  .turns span { position: absolute; left: 0; right: 0; top: 58px; text-align: center; }
+  .turns span, .clock span { font-size: 10px; letter-spacing: 0.22em; text-transform: uppercase; opacity: 0.7; margin-top: 3px; }
+  .clock { min-width: 92px; }
+  .clock b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .gems { display: flex; gap: 9px; padding: 10px 14px; border-radius: 14px;
+    background: rgba(13, 11, 28, 0.42); border: 1px solid rgba(246, 242, 232, 0.16); backdrop-filter: blur(6px); }
+  .gems i {
+    width: 17px; height: 17px; transform: rotate(45deg); border-radius: 3px;
+    background: linear-gradient(150deg, rgba(154, 123, 245, 0.18), rgba(154, 123, 245, 0.05));
+    box-shadow: inset 0 0 0 1px rgba(246, 242, 232, 0.35); transition: all 0.25s ease;
+  }
+  .gems i.lit {
+    background: linear-gradient(150deg, #fff3cf, var(--gold));
+    box-shadow: 0 0 14px rgba(242, 196, 106, 0.9), inset 0 0 0 1px #fff;
+  }
+
+  .crosshair { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
+    border-radius: 50%; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 6px rgba(0, 0, 0, 0.7); }
+  .crosshair::before, .crosshair::after {
+    content: ""; position: absolute; left: 50%; top: 50%; background: rgba(255, 255, 255, 0.55);
+  }
+  .crosshair::before { width: 1px; height: 14px; transform: translate(-50%, -50%); }
+  .crosshair::after { height: 1px; width: 14px; transform: translate(-50%, -50%); }
+  #mineFill { position: absolute; inset: -13px; border-radius: 50%; opacity: 0;
+    background: conic-gradient(var(--gold) calc(var(--p, 0) * 1turn), transparent 0);
+    -webkit-mask: radial-gradient(circle, transparent 62%, #000 64%); mask: radial-gradient(circle, transparent 62%, #000 64%); }
+
+  .hint {
+    position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%);
+    padding: 8px 16px; border-radius: 999px; font-size: 14px; letter-spacing: 0.01em;
+    background: rgba(13, 11, 28, 0.55); border: 1px solid rgba(242, 196, 106, 0.45);
+    color: #ffe9bd; opacity: 0; transition: opacity 0.18s; white-space: nowrap;
+  }
+  .hint.on { opacity: 1; }
+  .toast {
+    position: absolute; left: 50%; top: 122px; transform: translateX(-50%) translateY(-6px);
+    font-size: 18px; font-weight: 600; letter-spacing: 0.01em; color: #fff6e2;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65); opacity: 0; transition: opacity 0.25s, transform 0.25s;
+  }
+  .toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .hotbar { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 8px; }
+  .slot {
+    position: relative; width: 84px; padding: 8px 8px 6px; border-radius: 12px;
+    background: rgba(13, 11, 28, 0.5); border: 1px solid rgba(246, 242, 232, 0.14);
+    display: grid; gap: 4px; justify-items: center; transition: border-color 0.15s, transform 0.15s, background 0.15s;
+  }
+  .slot.active { border-color: var(--gold); background: rgba(48, 36, 22, 0.66); transform: translateY(-4px); }
+  .slot .chip { width: 30px; height: 30px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35); }
+  .slot .key { position: absolute; top: 4px; left: 6px; font-size: 10px; opacity: 0.55; }
+  .slot .name { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.75; }
+  .slot .count { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .brand { position: absolute; left: 24px; bottom: 26px; font-size: 11px; letter-spacing: 0.42em; opacity: 0.5; }
+
+  /* ---------- screens ---------- */
+  .screen { position: fixed; inset: 0; display: grid; color: var(--paper); }
+  .screen.hidden { display: none; }
+  .title-screen {
+    align-content: center; justify-items: start; gap: 0; padding: 0 clamp(40px, 7vw, 120px);
+    background: linear-gradient(100deg, rgba(9, 8, 22, 0.94) 0%, rgba(9, 8, 22, 0.86) 32%, rgba(9, 8, 22, 0.12) 62%, rgba(9, 8, 22, 0) 100%);
+  }
+  .kicker { font-size: 12px; letter-spacing: 0.42em; text-transform: uppercase; color: var(--gold); margin-bottom: 14px; }
+  .title-screen h1 {
+    margin: 0; font-size: clamp(56px, 11vw, 132px); line-height: 0.86; font-weight: 800;
+    letter-spacing: -0.045em; text-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  .title-screen h1 em { font-style: normal; color: var(--gold); }
+  .pitch { max-width: 30ch; margin: 22px 0 0; font-size: clamp(15px, 1.5vw, 19px); line-height: 1.5; color: rgba(246, 242, 232, 0.82); }
+  #play {
+    margin-top: 30px; padding: 15px 30px; font: inherit; font-size: 16px; font-weight: 700; letter-spacing: 0.03em;
+    color: #221a08; background: linear-gradient(180deg, #ffe0a3, var(--gold)); border: none; border-radius: 999px;
+    cursor: pointer; box-shadow: 0 12px 30px rgba(242, 196, 106, 0.28);
+  }
+  #play:hover { transform: translateY(-1px); }
+  .keys { margin: 30px 0 0; display: grid; grid-template-columns: 92px 1fr; gap: 8px 20px; font-size: 13px; color: rgba(246, 242, 232, 0.72); }
+  .keys b { color: var(--paper); font-weight: 700; }
+  .foot { margin-top: 26px; font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; opacity: 0.45; }
+
+  .end-screen {
+    place-content: center; justify-items: center; text-align: center; gap: 10px;
+    background: radial-gradient(circle at 50% 45%, rgba(12, 10, 26, 0.82), rgba(6, 5, 14, 0.96));
+  }
+  .end-screen h2 { font-size: clamp(38px, 6vw, 64px); margin: 0; font-weight: 800; letter-spacing: -0.03em; }
+  .end-screen p { margin: 0; max-width: 46ch; color: rgba(246, 242, 232, 0.75); line-height: 1.55; }
+  #endStats { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+  #endStats span { padding: 8px 14px; border-radius: 999px; font-size: 13px;
+    background: rgba(246, 242, 232, 0.07); border: 1px solid rgba(246, 242, 232, 0.14); }
+  .end-actions { display: flex; gap: 12px; margin-top: 20px; }
+  .end-actions button {
+    padding: 12px 24px; font: inherit; font-size: 14px; font-weight: 700; border-radius: 999px; cursor: pointer;
+    border: 1px solid rgba(246, 242, 232, 0.25); background: rgba(246, 242, 232, 0.08); color: var(--paper);
+  }
+  .end-actions button.primary { background: linear-gradient(180deg, #ffe0a3, var(--gold)); color: #221a08; border-color: transparent; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
+<canvas id="game" aria-label="QUARTERTURN: a cube of land you mine, build on and turn a quarter at a time"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="top">
+    <div class="turns" title="Quarter turns left">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="26"></circle><circle id="ring" class="ring" cx="32" cy="32" r="26"></circle></svg>
+      <b id="turns">30</b><span>turns</span>
+    </div>
+    <div id="gems" class="gems" aria-label="Facets set into the Crown"></div>
+    <div class="clock"><b id="clock">00:00</b><span>time</span></div>
+  </div>
+  <div class="crosshair"><i id="mineFill"></i></div>
+  <div id="hint" class="hint"></div>
+  <div id="toast" class="toast"></div>
+  <div id="hotbar" class="hotbar"></div>
+  <div class="brand">QUARTERTURN</div>
+</div>
+
+<div id="title" class="screen title-screen">
+  <div class="kicker">make.fun · make-minecraft-01</div>
+  <h1>QUARTER<em>TURN</em></h1>
+  <p class="pitch">A cube of land, floating in nothing. Mine it, build on it, and turn whole quarters of it to swing cliffs into bridges and caves into skylights. Six Facets are buried one to a face.</p>
+  <button id="play" type="button">Enter the cube</button>
+  <div class="keys">
+    <b>WASD</b><span>walk · Space jump · mouse to look</span>
+    <b>Click</b><span>mine · right click builds · 1–5 picks a block</span>
+    <b>Q / E</b><span>turn the layer behind a Pivot</span>
+    <b>F</b><span>set a Facet into the Crown</span>
+    <b>C</b><span>craft a Brace from 2 Quartzite</span>
+    <b>R</b><span>restart this cube</span>
+  </div>
+  <div class="foot">30 turns · 6 facets · the void below</div>
+</div>
+
+<div id="end" class="screen end-screen hidden">
+  <h2 id="endTitle">Paused</h2>
+  <p id="endReason">The cube waits.</p>
+  <div id="endStats"></div>
+  <div class="end-actions">
+    <button id="again" class="primary" type="button">Play this cube again</button>
+    <button id="newCube" type="button">A new cube</button>
+  </div>
+</div>
+
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

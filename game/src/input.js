@@ -1,62 +1,113 @@
-// Keyboard and mouse. Held keys walk and jump; the mouse aims at a cell; left click digs and right
-// click places; 1 to 3 pick the block. One-shot presses (start, pause, restart) are queued as bit
-// flags and taken once by the loop.
+// Keyboard, mouse and pointer lock, read once a frame into a plain input record. One-shot actions
+// (place, turn, craft, restart) are cleared by the read that returns them.
+export function createInput(canvas) {
+  const keys = new Set();
+  let lookX = 0;
+  let lookY = 0;
+  let mine = false;
+  let wheel = 0;
+  const once = { place: false, turn: 0, facet: false, craft: false, restart: false };
+  const listeners = { lock: [] };
+  let locked = false;
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-
-export function createInput(canvas, view) {
-  const held = new Set();
-  const mouse = { x: view.width / 2, y: view.height / 2, dig: false, place: false };
-  let actions = 0;
-  let slot = -1;
+  const isLocked = () => document.pointerLockElement === canvas;
 
   window.addEventListener('keydown', (event) => {
-    if (['Space', 'Enter'].includes(event.code) && !event.repeat) actions |= ACTION_CONFIRM;
-    if (['KeyP', 'Escape'].includes(event.code) && !event.repeat) actions |= ACTION_PAUSE;
-    if (/^Digit[1-3]$/.test(event.code)) slot = Number(event.code.slice(5)) - 1;
-    held.add(event.code);
-    if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
+    if (event.repeat) return;
+    const code = event.code;
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(code)) event.preventDefault();
+    keys.add(code);
+    if (code === 'KeyQ') once.turn = -1;
+    if (code === 'KeyE') once.turn = 1;
+    if (code === 'KeyF') once.facet = true;
+    if (code === 'KeyC') once.craft = true;
+    if (code === 'KeyR') once.restart = true;
+    if (code === 'Escape') {
+      document.exitPointerLock?.();
+      listeners.escape?.();
+    }
   });
-  window.addEventListener('keyup', (event) => held.delete(event.code));
-  window.addEventListener('blur', () => held.clear());
+  window.addEventListener('keyup', (event) => keys.delete(event.code));
+  window.addEventListener('blur', () => keys.clear());
+
+  canvas.addEventListener('mousedown', (event) => {
+    if (!isLocked()) {
+      canvas.requestPointerLock?.();
+      return;
+    }
+    if (event.button === 0) mine = true;
+    if (event.button === 2) once.place = true;
+  });
+  window.addEventListener('mouseup', () => {
+    mine = false;
+  });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-  canvas.addEventListener('pointermove', (event) => {
-    const box = canvas.getBoundingClientRect();
-    mouse.x = ((event.clientX - box.left) / box.width) * view.width;
-    mouse.y = ((event.clientY - box.top) / box.height) * view.height;
+
+  window.addEventListener('mousemove', (event) => {
+    if (!isLocked()) return;
+    lookX += event.movementX || 0;
+    lookY += event.movementY || 0;
   });
-  canvas.addEventListener('pointerdown', (event) => {
-    if (event.button === 0) mouse.dig = true;
-    if (event.button === 2) mouse.place = true;
-    actions |= ACTION_CONFIRM;
+
+  window.addEventListener(
+    'wheel',
+    (event) => {
+      wheel += Math.sign(event.deltaY);
+    },
+    { passive: true },
+  );
+
+  document.addEventListener('pointerlockchange', () => {
+    locked = isLocked();
+    if (!locked) mine = false;
+    listeners.lock.forEach((fn) => fn(locked));
   });
 
   return {
-    mouse,
-    move() {
-      const left = held.has('KeyA') || held.has('ArrowLeft');
-      const right = held.has('KeyD') || held.has('ArrowRight');
-      return (right ? 1 : 0) - (left ? 1 : 0);
+    lock: () => canvas.requestPointerLock?.(),
+    get locked() {
+      return locked;
     },
-    jump() {
-      return held.has('KeyW') || held.has('ArrowUp') || held.has('Space');
+    onLock(fn) {
+      listeners.lock.push(fn);
     },
-    takeSlot() {
-      const taken = slot;
-      slot = -1;
-      return taken;
+    onEscape(fn) {
+      listeners.escape = fn;
     },
-    takeClicks() {
-      const clicks = { dig: mouse.dig, place: mouse.place };
-      mouse.dig = false;
-      mouse.place = false;
-      return clicks;
-    },
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
+    /** The frame's input: held directions, held mouse button, and this frame's one-shot actions. */
+    read(dt) {
+      const forward = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const right = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      let slot = -1;
+      for (let i = 0; i < 5; i += 1) if (keys.has(`Digit${i + 1}`)) slot = i;
+      if (wheel !== 0) {
+        slot = wheel;
+        wheel = 0;
+      }
+      const frame = {
+        forward,
+        right,
+        jump: keys.has('Space'),
+        sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        mine,
+        place: once.place,
+        turn: once.turn,
+        facet: once.facet,
+        craft: once.craft,
+        restart: once.restart,
+        slot,
+        lookX,
+        lookY,
+        dt,
+      };
+      lookX = 0;
+      lookY = 0;
+      once.place = false;
+      once.turn = 0;
+      once.facet = false;
+      once.craft = false;
+      once.restart = false;
+      return frame;
     },
   };
 }
